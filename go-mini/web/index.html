@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-layout="horizontal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Va译 本地桌面翻译客户端，支持兼容 DeepL API v2 密钥直连、词语替换表达、Ctrl+C+C 快速划词与 Windows 全局快捷键。" />
+  <title>Va译 — 本地翻译客户端</title>
+  <link rel="icon" type="image/png" href="../../assets/icon.png" />
+  <script>
+    try {
+      const t = localStorage.getItem('deedle_theme');
+      const l = localStorage.getItem('deedle_layout_mode');
+      if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
+      if (l === 'vertical' || l === 'horizontal') document.documentElement.setAttribute('data-layout', l);
+    } catch (_) {}
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="appShell" class="app-shell">
+    <!-- Top Titlebar -->
+    <header id="titlebar" class="titlebar">
+      <div class="titlebar-left">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M4.5 9.2L10.2 19.2L14.2 5.5L17.8 8.6L17.1 11.8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="10.0" cy="19.2" r="1.8" fill="currentColor"/>
+            <path d="M18.2 3.2V7.2M16.2 5.2H20.2" stroke="#D6F2FF" stroke-width="1.9" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <h1 class="brand-title">
+          Va译
+          <span class="brand-subtitle">本地翻译器</span>
+        </h1>
+      </div>
+
+      <div class="titlebar-right">
+        <!-- Combined API Key, Monthly Quota & Settings Pill -->
+        <button id="apiStatusPill" type="button" class="api-pill unconfigured" title="点击配置 DeepL API 密钥、查看额度与偏好设置 (Ctrl+,)" aria-label="API 密钥与偏好设置">
+          <span class="api-pill-dot"></span>
+          <span id="apiStatusText">未配置 API 密钥</span>
+          <svg class="api-pill-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+
+        <!-- History Drawer Toggle -->
+        <button id="btnToggleHistory" type="button" class="tb-btn" title="翻译历史与收藏词条 (Ctrl+H)" aria-label="翻译历史与收藏词条">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M12 7v5l3 2"/>
+          </svg>
+          <span class="tb-btn-label">历史</span>
+          <span id="historyCountBadge" class="badge-count" hidden>0</span>
+        </button>
+
+        <!-- Split Layout Switch (Horizontal Left/Right <-> Vertical Top/Bottom) -->
+        <button id="btnToggleLayout" type="button" class="tb-btn" title="切换左右分栏 / 上下分栏布局 (Ctrl+L)" aria-label="切换左右分栏或上下分栏布局">
+          <!-- Horizontal Columns Icon -->
+          <svg id="iconLayoutHorizontal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <line x1="12" y1="4" x2="12" y2="20"/>
+          </svg>
+          <!-- Vertical Stacked Icon -->
+          <svg id="iconLayoutVertical" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden>
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <line x1="3" y1="12" x2="21" y2="12"/>
+          </svg>
+          <span id="labelLayoutMode" class="tb-btn-label">左右</span>
+        </button>
+
+        <!-- Theme Switch -->
+        <button id="btnToggleTheme" type="button" class="tb-btn tb-btn-icon-only" title="切换深色 / 浅色外观" aria-label="切换深色或浅色外观">
+          <svg id="iconThemeSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden>
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg id="iconThemeMoon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+
+        <!-- Always on Top Pin (Electron Windows) -->
+        <button id="btnPinWindow" type="button" class="tb-btn tb-btn-icon-only" title="窗口始终置顶" aria-label="窗口始终置顶" hidden>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="17" x2="12" y2="22"/>
+            <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>
+          </svg>
+        </button>
+
+        <!-- Electron Native Window Controls -->
+        <div id="windowControls" class="window-controls">
+          <button id="btnWinMinimize" type="button" class="win-ctrl-btn" title="最小化">
+            <svg width="11" height="11" viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1" fill="currentColor"/></svg>
+          </button>
+          <button id="btnWinMaximize" type="button" class="win-ctrl-btn" title="最大化 / 还原">
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="1.5" width="9" height="9" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button id="btnWinClose" type="button" class="win-ctrl-btn win-close" title="关闭">
+            <svg width="11" height="11" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
+              <line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- First-Run Guide Strip when API Key is Empty -->
+    <section id="missingKeyBanner" class="key-banner" hidden>
+      <div class="key-banner-info">
+        <span class="key-banner-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+          </svg>
+        </span>
+        <span>请先填入你的 <strong>DeepL API 密钥</strong>（支持 <code>:fx</code> 免费版与 Pro 密钥），密钥仅保存在本机配置文件中。</span>
+      </div>
+      <div class="key-banner-actions">
+        <button id="btnBannerOpenKey" type="button" class="btn-primary">立即填写 API 密钥</button>
+      </div>
+    </section>
+
+    <!-- Main Classic DeepL Split Workspace -->
+    <main class="workspace">
+      <div class="translator-card">
+        <!-- Language Selection Bar -->
+        <div class="lang-bar">
+          <!-- Source Language Side -->
+          <div class="lang-side">
+            <div id="sourceQuickTabs" class="lang-tabs"></div>
+            <button id="btnMoreSourceLang" type="button" class="lang-more-btn" title="选择源语言">
+              <span id="labelMoreSourceLang">更多</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 9 6 6 6-6"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Swap Languages Button -->
+          <button id="btnSwapLangs" type="button" class="swap-btn" title="互换语言与文本 (Ctrl+Shift+S)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m16 3 4 4-4 4"/><path d="M20 7H4"/>
+              <path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>
+            </svg>
+          </button>
+
+          <!-- Target Language Side -->
+          <div class="lang-side lang-side-target">
+            <div style="display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;">
+              <div id="targetQuickTabs" class="lang-tabs"></div>
+              <button id="btnMoreTargetLang" type="button" class="lang-more-btn" title="选择目标语言">
+                <span id="labelMoreTargetLang">更多</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </button>
+            </div>
+
+            <div class="target-extras">
+              <span id="autoFlipBadge" class="auto-flip-tag" hidden>自动互译</span>
+              <select id="selectFormality" class="formality-select" title="译文语气（正式度）" hidden>
+                <option value="default">默认语气</option>
+                <option value="prefer_more">偏正式</option>
+                <option value="prefer_less">偏口语</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Searchable Multi-Column Language Picker Popover -->
+        <div id="langPopover" class="lang-popover" hidden>
+          <div class="lang-popover-header">
+            <input id="langSearchInput" type="text" class="lang-search-input" placeholder="搜索语言名称或代码（如：中文、English、JA、DE）…" autocomplete="off" />
+            <button id="btnCloseLangPopover" type="button" class="tb-btn tb-btn-icon-only" title="关闭">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div id="langGrid" class="lang-grid"></div>
+        </div>
+
+        <!-- Split Source & Target Panes -->
+        <div class="panes-grid">
+          <!-- Left: Source Input Pane -->
+          <section class="pane pane-source" aria-label="原文输入区">
+            <div class="editor-wrap">
+              <textarea
+                id="sourceInput"
+                class="editor-textarea size-medium"
+                placeholder="输入或粘贴要翻译的词语、短语或段落…&#10;支持自动检测语言 · 按 Ctrl+Enter 立即翻译"
+                spellcheck="false"
+              ></textarea>
+              <button id="btnClearSource" type="button" class="clear-btn" title="清空文本 (Esc)" hidden>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <path d="M18 6 6 18M6 6l12 12"/>
+                </svg>
+              </button>
+            </div>
+
+            <footer class="pane-footer">
+              <div class="footer-group">
+                <button id="btnPasteTranslate" type="button" class="tool-btn" title="粘贴剪贴板内容并立即翻译" aria-label="粘贴并翻译">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/>
+                    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+                  </svg>
+                  <span>粘贴</span>
+                </button>
+                <button id="btnCleanNewlines" type="button" class="tool-btn" title="合并 PDF / 论文复制产生的多余断行" aria-label="合并多余断行" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17 6H3"/><path d="M21 12H8"/><path d="M21 18H8"/><path d="m3 12 3 3-3 3"/>
+                  </svg>
+                  <span>合并断行</span>
+                </button>
+                <button id="btnSpeakSource" type="button" class="tool-btn" title="朗读原文" aria-label="朗读原文" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                  </svg>
+                  <span>朗读</span>
+                </button>
+              </div>
+
+              <div class="footer-group">
+                <span id="sourceCharCount" class="meta-stat">0 字符</span>
+                <button id="btnManualTranslate" type="button" class="btn-secondary" title="立即执行翻译 (Ctrl+Enter)">
+                  <span>翻译</span>
+                </button>
+              </div>
+            </footer>
+          </section>
+
+          <!-- Right: Target Output Pane -->
+          <section id="targetPane" class="pane pane-target" aria-label="译文结果区">
+            <div class="editor-wrap">
+              <!-- Error Display -->
+              <div id="targetErrorBox" class="pane-error" hidden>
+                <div id="targetErrorText"></div>
+                <div class="pane-error-actions">
+                  <button id="btnErrorOpenKey" type="button" class="btn-secondary">配置 API 密钥</button>
+                  <button id="btnErrorRetry" type="button" class="btn-secondary">重试翻译</button>
+                </div>
+              </div>
+
+              <!-- Structured Paragraph Display -->
+              <div id="targetDisplay" class="target-display size-medium">
+                <div id="translatingLoader" class="translating-indicator" hidden aria-label="正在翻译">
+                  <span class="dot-pulse"></span>
+                  <span class="dot-pulse"></span>
+                  <span class="dot-pulse"></span>
+                </div>
+                <div id="targetParagraphs">
+                  <span class="target-placeholder">译文将显示在这里</span>
+                </div>
+              </div>
+
+              <!-- Optional In-place Edit Textarea -->
+              <textarea
+                id="targetEditArea"
+                class="editor-textarea target-edit-area size-medium"
+                placeholder="译文将显示在这里"
+                spellcheck="false"
+                hidden
+              ></textarea>
+            </div>
+
+            <footer class="pane-footer">
+              <div class="footer-group">
+                <span id="translateMetaStat" class="meta-stat"></span>
+                <span id="wordClickHint" class="meta-hint" hidden>点击词语换表达</span>
+              </div>
+
+              <div class="footer-group">
+                <button id="btnSpeakTarget" type="button" class="tool-btn" title="朗读译文" aria-label="朗读译文" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                  </svg>
+                  <span>朗读</span>
+                </button>
+                <button id="btnToggleEditTarget" type="button" class="tool-btn" title="手动微调编辑译文" aria-label="手动微调编辑译文" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                  </svg>
+                  <span>编辑</span>
+                </button>
+                <button id="btnCopyTarget" type="button" class="btn-primary" title="复制译文到剪贴板 (Ctrl+Shift+C)" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+                  </svg>
+                  <span id="copyBtnLabel">复制译文</span>
+                </button>
+              </div>
+            </footer>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- Slide-over Translation History Drawer -->
+    <div id="historyDrawerBackdrop" class="drawer-backdrop" hidden>
+      <aside class="history-drawer" aria-label="翻译历史">
+        <div class="drawer-header">
+          <h2 class="drawer-title">翻译历史与收藏词条</h2>
+          <button id="btnCloseHistory" type="button" class="tb-btn tb-btn-icon-only" title="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+        <div class="drawer-toolbar">
+          <div style="display:flex;gap:4px;">
+            <button id="btnFilterAllHistory" type="button" class="tool-btn active">全部记录</button>
+            <button id="btnFilterStarredHistory" type="button" class="tool-btn">仅看收藏 ★</button>
+          </div>
+          <button id="btnClearHistory" type="button" class="tool-btn" title="清空未收藏的历史记录">清空历史</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </aside>
+    </div>
+
+    <!-- Settings & DeepL API Key Modal -->
+    <div id="settingsModalBackdrop" class="modal-backdrop" hidden>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+        <div class="modal-header">
+          <h2 id="settingsModalTitle" class="modal-title">API 密钥与偏好设置</h2>
+          <button id="btnCloseSettings" type="button" class="tb-btn tb-btn-icon-only" title="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <!-- Section 1: DeepL API Key -->
+          <div class="settings-section">
+            <h3 class="section-heading">
+              <span>DeepL API 密钥配置</span>
+              <span id="detectedPlanBadge" class="plan-badge">等待输入密钥</span>
+            </h3>
+
+            <div class="field-group">
+              <label for="inputApiKey" class="field-label">
+                <span>Authentication Key（API 密钥）</span>
+              </label>
+              <div class="key-input-row">
+                <input
+                  id="inputApiKey"
+                  type="password"
+                  class="text-input"
+                  placeholder="粘贴你的 DeepL API 密钥，例如 xxxxxxxx-...:fx"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button id="btnToggleKeyVisibility" type="button" class="btn-secondary" title="显示或隐藏密钥">显示</button>
+                <button id="btnTestApiKey" type="button" class="btn-secondary" title="连接 DeepL 验证密钥并查询剩余额度">测试并查额度</button>
+              </div>
+              <span class="field-hint">
+                程序会自动根据密钥末尾是否带有 <code>:fx</code> 匹配免费版（<code>api-free.deepl.com</code>）或专业版（<code>api.deepl.com</code>）官方节点。密钥仅保存在你的本地电脑配置中。
+              </span>
+            </div>
+
+            <!-- Live Quota Result Box -->
+            <div id="quotaBox" class="quota-box" hidden>
+              <div class="quota-top">
+                <span id="quotaSummaryText" style="font-weight:600;">本月字符额度</span>
+                <span id="quotaNumbersText" class="meta-stat">0 / 500,000</span>
+              </div>
+              <div class="quota-bar-track">
+                <div id="quotaBarFill" class="quota-bar-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="inputCustomEndpoint" class="field-label">
+                <span>自定义接口地址（选填，默认留空自动识别）</span>
+              </label>
+              <input
+                id="inputCustomEndpoint"
+                type="text"
+                class="text-input"
+                placeholder="默认留空即可，自动选用 https://api-free.deepl.com 或 https://api.deepl.com"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+          </div>
+
+          <!-- Section 2: Translation Preferences -->
+          <div class="settings-section">
+            <h3 class="section-heading">界面布局与交互习惯</h3>
+
+            <div class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">主界面分栏布局</span>
+                <span class="toggle-desc">选择左右并排或上下分栏（也可随时点顶部工具栏「左右/上下」按钮或按 Ctrl+L 切换，自动记忆）</span>
+              </div>
+              <select id="selectLayoutMode" class="formality-select" style="height:32px;padding:0 10px;font-size:12.5px;">
+                <option value="horizontal">左右布局（左原文 · 右译文）</option>
+                <option value="vertical">上下布局（上原文 · 下译文）</option>
+              </select>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">输入时自动实时翻译</span>
+                <span class="toggle-desc">停顿约 0.5 秒后自动请求翻译；关闭后仅按 Ctrl+Enter 或点击「翻译」时请求（更省字符额度）</span>
+              </div>
+              <label class="switch">
+                <input id="chkAutoTranslate" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">智能中英双向互译</span>
+                <span class="toggle-desc">当源语言为「自动检测」时，输入中文自动译为英文，输入外文自动译为中文</span>
+              </div>
+              <label class="switch">
+                <input id="chkSmartAutoFlip" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">翻译完成后自动复制译文</span>
+                <span class="toggle-desc">每次出结果后自动写入系统剪贴板，方便直接粘贴</span>
+              </div>
+              <label class="switch">
+                <input id="chkAutoCopyResult" type="checkbox" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">粘贴时自动合并多余换行</span>
+                <span class="toggle-desc">适合经常从 PDF 文献或双栏文档复制段落时开启</span>
+              </div>
+              <label class="switch">
+                <input id="chkCleanPdfNewlines" type="checkbox" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Section 3: Windows Desktop Shortcuts (shown on Windows / Electron) -->
+          <div id="desktopSettingsSection" class="settings-section">
+            <h3 class="section-heading">Windows 桌面快捷键与托盘</h3>
+
+            <div class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">启用 Ctrl+C+C 快速划词翻译</span>
+                <span class="toggle-desc">在任意软件选中文字后连续按两次 Ctrl+C，自动唤起窗口并立即翻译（与官方 DeepL 体验一致）</span>
+              </div>
+              <label class="switch">
+                <input id="chkEnableCtrlCC" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">Ctrl+C+C 双击判定间隔</span>
+                <span class="toggle-desc">两次按下 Ctrl+C 之间的最大时间窗口，可根据按键习惯调整</span>
+              </div>
+              <select id="selectCtrlCCInterval" class="formality-select" style="height:32px;padding:0 10px;font-size:12.5px;">
+                <option value="350">350 ms（较快）</option>
+                <option value="450">450 ms（推荐）</option>
+                <option value="600">600 ms（宽松）</option>
+                <option value="800">800 ms（慢速）</option>
+              </select>
+            </div>
+
+            <div id="electronOnlyShortcutsGroup" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="field-group">
+                <label for="inputShortcutClipboard" class="field-label">
+                  <span>全局快捷键：翻译当前剪贴板内容</span>
+                </label>
+                <input
+                  id="inputShortcutClipboard"
+                  type="text"
+                  class="text-input"
+                  placeholder="例如 Alt+D 或 CommandOrControl+Shift+D"
+                />
+                <span class="field-hint">在任意软件选中词语或段落按 Ctrl+C 复制后，按下此快捷键即可唤起窗口并立即完成翻译。</span>
+              </div>
+
+              <div class="field-group">
+                <label for="inputShortcutToggle" class="field-label">
+                  <span>全局快捷键：显示 / 隐藏主窗口</span>
+                </label>
+                <input
+                  id="inputShortcutToggle"
+                  type="text"
+                  class="text-input"
+                  placeholder="例如 Alt+Shift+D"
+                />
+              </div>
+            </div>
+
+            <div id="electronOnlyTrayRow" class="toggle-row">
+              <div class="toggle-text">
+                <span class="toggle-title">点击关闭按钮时最小化到系统托盘</span>
+                <span class="toggle-desc">保持后台待命以便随时响应全局快捷键；可在托盘右键菜单彻底退出</span>
+              </div>
+              <label class="switch">
+                <input id="chkCloseToTray" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <span id="settingsFeedback" class="field-hint"></span>
+          <div style="display:flex;gap:8px;">
+            <button id="btnCancelSettings" type="button" class="btn-secondary">取消</button>
+            <button id="btnSaveSettings" type="button" class="btn-primary">保存设置</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Word & Sentence Alternatives Popover (DeepL-style click-to-replace) -->
+    <div id="wordAltPopover" class="word-alt-popover" role="dialog" aria-label="切换备选表达" hidden>
+      <div class="word-alt-header">
+        <div class="word-alt-title-wrap">
+          <span id="wordAltTitle" class="word-alt-title"></span>
+          <span id="wordAltSourceHint" class="word-alt-source-hint" hidden></span>
+        </div>
+        <div class="word-alt-header-actions">
+          <button id="btnWordAltRestore" type="button" class="word-alt-restore-btn" title="恢复为原译词" hidden>恢复原词</button>
+          <button id="btnCloseWordAlt" type="button" class="tb-btn tb-btn-icon-only" title="关闭 (Esc)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="wordAltLoading" class="word-alt-loading" hidden>
+        <span class="dot-pulse"></span>
+        <span class="dot-pulse"></span>
+        <span class="dot-pulse"></span>
+        <span>正在查找备选表达…</span>
+      </div>
+
+      <div class="word-alt-scroll">
+        <div id="wordAltEmpty" class="word-alt-empty" hidden>暂无自动备选词，可在下方输入自定义表达</div>
+        <div id="wordAltList" class="word-alt-list" role="listbox"></div>
+
+        <div id="sentenceAltSection" class="sentence-alt-section" hidden>
+          <div class="word-alt-section-label">整句备选表达</div>
+          <div id="sentenceAltList" class="sentence-alt-list"></div>
+        </div>
+      </div>
+
+      <form id="customWordAltForm" class="word-alt-footer">
+        <input
+          id="inputCustomWordAlt"
+          type="text"
+          class="word-alt-custom-input"
+          placeholder="输入自定义替换词，按 Enter 应用…"
+          autocomplete="off"
+        />
+        <button id="btnApplyCustomWordAlt" type="submit" class="word-alt-apply-btn">替换</button>
+      </form>
+    </div>
+
+    <!-- Floating Toast -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

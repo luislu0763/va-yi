@@ -1,0 +1,55 @@
+{
+  "name": "deedle-lite",
+  "version": "1.0.0",
+  "description": "Va译 本地桌面翻译客户端（支持 DeepL API 密钥、Ctrl+C+C 快速划词、词语替换表达与全局快捷键）",
+  "main": "src/main/main.js",
+  "author": "Va译",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "preview": "node src/server/preview-server.js",
+    "build:win": "electron-builder --win --x64",
+    "build:win-portable": "electron-builder --win portable --x64"
+  },
+  "build": {
+    "appId": "com.local.deedle.lite",
+    "productName": "Va译",
+    "asar": true,
+    "asarUnpack": [
+      "src/main/win-ctrl-cc.ps1"
+    ],
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Va译"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "allowScripts": {
+    "electron": true
+  }
+}

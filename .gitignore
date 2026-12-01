@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+releases/
+.env
+config.local.json
+*.log
+.DS_Store
+Thumbs.db
