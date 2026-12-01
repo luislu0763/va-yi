@@ -9,6 +9,7 @@ if errorlevel 1 (
 )
 set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
 set ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
+set CSC_IDENTITY_AUTO_DISCOVERY=false
 if not exist "node_modules\electron-builder" (
   echo [1/2] Installing dependencies via npmmirror ...
   call npm install --registry=https://registry.npmmirror.com --no-audit --no-fund
