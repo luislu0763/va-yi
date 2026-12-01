@@ -231,6 +231,7 @@
     sourceLangs: [...DEFAULT_SOURCE_LANGS],
     targetLangs: [...DEFAULT_TARGET_LANGS],
     detectedSourceLang: '',
+    effectiveSourceLang: 'AUTO',
     effectiveTargetLang: 'ZH-HANS',
     translatedText: '',
     targetModel: [],
@@ -471,35 +472,72 @@
       .join('\n\n');
   }
 
-  function resolveEffectiveTargetLang(text) {
-    const chosenTarget = state.config.targetLang || 'ZH-HANS';
-    if (state.config.sourceLang !== 'AUTO' || !state.config.smartAutoFlip) {
-      return { lang: chosenTarget, flipped: false };
+  function resolveEffectiveTranslationPair(text) {
+    const configuredSource = String(state.config.sourceLang || 'AUTO').toUpperCase();
+    const configuredTarget = String(state.config.targetLang || 'ZH-HANS').toUpperCase();
+    if (!state.config.smartAutoFlip) {
+      return { sourceLang: configuredSource, targetLang: configuredTarget, flipped: false };
     }
 
     const sample = String(text || '').trim();
-    if (!sample) return { lang: chosenTarget, flipped: false };
+    if (!sample) {
+      return { sourceLang: configuredSource, targetLang: configuredTarget, flipped: false };
+    }
 
-    const hasHan = /[\u4e00-\u9fff]/.test(sample);
+    const isAutoSource = configuredSource === 'AUTO';
+    const isZhEnPair =
+      (configuredSource === 'ZH' && configuredTarget.startsWith('EN')) ||
+      (configuredSource === 'EN' && configuredTarget.startsWith('ZH'));
+    if (!isAutoSource && !isZhEnPair) {
+      return { sourceLang: configuredSource, targetLang: configuredTarget, flipped: false };
+    }
+
+    const hanCount = (sample.match(/[\u4e00-\u9fff]/g) || []).length;
+    const latinCount = (sample.match(/[A-Za-z]/g) || []).length;
     const hasKana = /[\u3040-\u30ff]/.test(sample);
     const hasHangul = /[\uac00-\ud7af]/.test(sample);
 
-    // Predominantly Chinese input while target is also Chinese -> flip to English (or secondaryTargetLang)
-    if (hasHan && !hasKana && !hasHangul && chosenTarget.startsWith('ZH')) {
-      const alt = state.config.secondaryTargetLang && !state.config.secondaryTargetLang.startsWith('ZH')
-        ? state.config.secondaryTargetLang
-        : 'EN-US';
-      return { lang: alt, flipped: true };
+    const secondary = String(state.config.secondaryTargetLang || '').toUpperCase();
+    const englishTarget = configuredTarget.startsWith('EN')
+      ? configuredTarget
+      : secondary.startsWith('EN')
+      ? secondary
+      : 'EN-US';
+    const chineseTarget = configuredTarget.startsWith('ZH')
+      ? configuredTarget
+      : secondary.startsWith('ZH')
+      ? secondary
+      : 'ZH-HANS';
+
+    // Predominantly Chinese input -> ensure target is English
+    const isChineseInput =
+      hanCount > 0 &&
+      !hasKana &&
+      !hasHangul &&
+      (hanCount >= 2 || latinCount === 0 || hanCount * 2 >= latinCount);
+    if (isChineseInput) {
+      const nextSource = isAutoSource ? 'AUTO' : 'ZH';
+      const nextTarget = englishTarget;
+      return {
+        sourceLang: nextSource,
+        targetLang: nextTarget,
+        flipped: nextSource !== configuredSource || nextTarget !== configuredTarget
+      };
     }
 
-    // Pure ASCII English input while target is English -> flip to Simplified Chinese
-    const hasAsciiWords = /[a-zA-Z]{2,}/.test(sample);
-    const hasNonAsciiLetters = /[^\x00-\x7F\u2010-\u2027\u2030-\u205E]/.test(sample);
-    if (hasAsciiWords && !hasNonAsciiLetters && chosenTarget.startsWith('EN')) {
-      return { lang: 'ZH-HANS', flipped: true };
+    // English / Latin input (tolerant of NBSP, symbols, punctuation, accented loanwords) -> ensure target is Chinese
+    const isEnglishInput = latinCount >= 1 && hanCount === 0 && !hasKana && !hasHangul;
+    if (isEnglishInput) {
+      const nextSource = isAutoSource ? 'AUTO' : 'EN';
+      const nextTarget = chineseTarget;
+      return {
+        sourceLang: nextSource,
+        targetLang: nextTarget,
+        flipped: nextSource !== configuredSource || nextTarget !== configuredTarget
+      };
     }
 
-    return { lang: chosenTarget, flipped: false };
+    return { sourceLang: configuredSource, targetLang: configuredTarget, flipped: false };
   }
 
   /* ========================================================================
@@ -507,7 +545,7 @@
      ======================================================================== */
   function renderLanguageBar() {
     // Source Tabs
-    const activeSource = state.config.sourceLang || 'AUTO';
+    const activeSource = state.effectiveSourceLang || state.config.sourceLang || 'AUTO';
     const sourceTabCodes = [...PINNED_SOURCE_CODES];
     if (!sourceTabCodes.includes(activeSource)) {
       sourceTabCodes.push(activeSource);
@@ -529,7 +567,7 @@
     }
 
     // Target Tabs
-    const activeTarget = state.config.targetLang || 'ZH-HANS';
+    const activeTarget = state.effectiveTargetLang || state.config.targetLang || 'ZH-HANS';
     const targetTabCodes = [...PINNED_TARGET_CODES];
     if (!targetTabCodes.includes(activeTarget)) {
       targetTabCodes.push(activeTarget);
@@ -625,6 +663,7 @@
 
   async function selectSourceLang(code) {
     state.config.sourceLang = code;
+    state.effectiveSourceLang = code;
     if (code !== 'AUTO') {
       state.detectedSourceLang = '';
     }
@@ -641,6 +680,7 @@
     if (prevTarget && prevTarget.split('-')[0] !== code.split('-')[0]) {
       state.config.secondaryTargetLang = prevTarget;
     }
+    state.effectiveSourceLang = state.config.sourceLang || 'AUTO';
     state.effectiveTargetLang = code;
     el.autoFlipBadge.hidden = true;
     renderLanguageBar();
@@ -673,14 +713,16 @@
     const currentSourceCode =
       state.config.sourceLang === 'AUTO'
         ? state.detectedSourceLang || 'EN'
-        : state.config.sourceLang;
+        : state.effectiveSourceLang || state.config.sourceLang;
     const currentTargetCode = state.effectiveTargetLang || state.config.targetLang || 'ZH-HANS';
 
-    const nextSource = mapTargetToSourceCode(currentTargetCode);
+    const keepAutoDetect = state.config.sourceLang === 'AUTO' && state.config.smartAutoFlip;
+    const nextSource = keepAutoDetect ? 'AUTO' : mapTargetToSourceCode(currentTargetCode);
     const nextTarget = mapSourceToTargetCode(currentSourceCode);
 
     state.config.sourceLang = nextSource;
     state.config.targetLang = nextTarget;
+    state.effectiveSourceLang = nextSource;
     state.effectiveTargetLang = nextTarget;
     state.detectedSourceLang = '';
     el.autoFlipBadge.hidden = true;
@@ -1211,6 +1253,8 @@
     if (!rawText.trim()) {
       state.translatedText = '';
       state.detectedSourceLang = '';
+      state.effectiveSourceLang = state.config.sourceLang || 'AUTO';
+      state.effectiveTargetLang = state.config.targetLang || 'ZH-HANS';
       state.lastTranslatedKey = '';
       el.targetErrorBox.hidden = true;
       el.translatingLoader.hidden = true;
@@ -1231,7 +1275,12 @@
     }
 
     const seq = ++state.requestSeq;
-    const { lang: effectiveTarget, flipped } = resolveEffectiveTargetLang(rawText);
+    const {
+      sourceLang: effectiveSource,
+      targetLang: effectiveTarget,
+      flipped
+    } = resolveEffectiveTranslationPair(rawText);
+    state.effectiveSourceLang = effectiveSource;
     state.effectiveTargetLang = effectiveTarget;
 
     if (flipped) {
@@ -1254,7 +1303,7 @@
 
     const res = await bridge.translate({
       text: rawText,
-      sourceLang: state.config.sourceLang,
+      sourceLang: effectiveSource,
       targetLang: effectiveTarget,
       formality: effectiveFormality,
       preserveFormatting: state.config.preserveFormatting
@@ -1272,7 +1321,7 @@
     const { text, detectedSourceLang, elapsedMs, history } = res.data;
     state.translatedText = text || '';
     state.detectedSourceLang = detectedSourceLang || '';
-    state.lastTranslatedKey = `${rawText.trim()}|${state.config.sourceLang}|${effectiveTarget}|${effectiveFormality}`;
+    state.lastTranslatedKey = `${rawText.trim()}|${effectiveSource}|${effectiveTarget}|${effectiveFormality}`;
     if (Array.isArray(history)) {
       state.config.history = history;
       updateHistoryBadge();
@@ -1957,11 +2006,14 @@
           ? cleanBrokenLines(clipText)
           : clipText;
 
-        const { lang: effectiveTarget } = resolveEffectiveTargetLang(nextText);
+        const {
+          sourceLang: effectiveSource,
+          targetLang: effectiveTarget
+        } = resolveEffectiveTranslationPair(nextText);
         const targetEntry = state.targetLangs.find((l) => l.language === effectiveTarget);
         const effectiveFormality =
           targetEntry && targetEntry.supports_formality ? state.config.formality : 'default';
-        const candidateKey = `${nextText.trim()}|${state.config.sourceLang}|${effectiveTarget}|${effectiveFormality}`;
+        const candidateKey = `${nextText.trim()}|${effectiveSource}|${effectiveTarget}|${effectiveFormality}`;
 
         if (
           candidateKey === state.lastTranslatedKey &&
@@ -2040,6 +2092,7 @@
       // Fallback to defaults
     }
 
+    state.effectiveSourceLang = state.config.sourceLang || 'AUTO';
     state.effectiveTargetLang = state.config.targetLang || 'ZH-HANS';
     applyTheme(state.config.theme);
     applyLayout(state.config.layoutMode);
