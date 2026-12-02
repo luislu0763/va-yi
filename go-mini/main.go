@@ -401,6 +401,17 @@ func main() {
 		writeJSON(w, map[string]interface{}{"ok": true, "data": data})
 	})
 
+	mux.HandleFunc("/api/align-word", func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Word       string `json:"word"`
+			SourceLang string `json:"sourceLang"`
+			TargetLang string `json:"targetLang"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		data := lookupAlignedWord(payload.Word, payload.SourceLang, payload.TargetLang)
+		writeJSON(w, map[string]interface{}{"ok": true, "data": data})
+	})
+
 	mux.HandleFunc("/api/translate", func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
 			ApiKey             *string `json:"apiKey"`

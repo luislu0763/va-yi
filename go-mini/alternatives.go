@@ -343,3 +343,56 @@ func lookupAlternatives(word, sourceText, targetSentence, sourceLang, targetLang
 		"sentenceAlternatives": sentAlts,
 	}
 }
+
+func lookupAlignedWord(word, sourceLang, targetLang string) map[string]interface{} {
+	cleanWord := strings.TrimSpace(word)
+	if cleanWord == "" {
+		return map[string]interface{}{"word": "", "candidates": []string{}}
+	}
+	sl := toGtxLang(sourceLang)
+	tl := toGtxLang(targetLang)
+	data := gtxQuery(sl, tl, cleanWord, []string{"t", "bd", "at"})
+	seen := map[string]bool{}
+	candidates := []string{}
+	push := func(val string) {
+		c := strings.TrimSpace(val)
+		if c == "" {
+			return
+		}
+		lk := strings.ToLower(c)
+		if seen[lk] {
+			return
+		}
+		seen[lk] = true
+		candidates = append(candidates, c)
+	}
+	if data != nil {
+		push(extractGtxPrimary(data))
+		for _, a := range extractGtxAt(data) {
+			push(a)
+		}
+		if len(data) > 1 {
+			if groups, ok := data[1].([]interface{}); ok {
+				for _, g := range groups {
+					ga, ok := g.([]interface{})
+					if ok && len(ga) > 1 {
+						if simple, ok := ga[1].([]interface{}); ok {
+							for _, w := range simple {
+								if ws, ok := w.(string); ok {
+									push(ws)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(candidates) > 24 {
+		candidates = candidates[:24]
+	}
+	return map[string]interface{}{
+		"word":       cleanWord,
+		"candidates": candidates,
+	}
+}

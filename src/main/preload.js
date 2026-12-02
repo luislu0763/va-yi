@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('deeplBridge', {
   getUsage: (payload) => ipcRenderer.invoke('deepl:usage', payload),
   getLanguages: (payload) => ipcRenderer.invoke('deepl:languages', payload),
   getAlternatives: (payload) => ipcRenderer.invoke('deepl:alternatives', payload),
+  alignWord: (payload) => ipcRenderer.invoke('deepl:alignWord', payload),
   getCapabilities: () => ipcRenderer.invoke('system:capabilities'),
 
   // History Operations

@@ -29,6 +29,7 @@
         getUsage: (payload) => postJson('/api/usage', payload),
         getLanguages: (payload) => postJson('/api/languages', payload),
         getAlternatives: (payload) => postJson('/api/alternatives', payload),
+        alignWord: (payload) => postJson('/api/align-word', payload),
         getCapabilities: async () => {
           try {
             const res = await fetch('/api/capabilities');
@@ -240,6 +241,12 @@
     wordAltFocusIdx: -1,
     lastQuotaRefreshAt: 0,
     lastTranslatedKey: '',
+    scrollSyncOwner: null,
+    scrollSyncTimer: null,
+    alignSeq: 0,
+    alignDebounceTimer: null,
+    sourceHighlight: null,
+    isHoverHighlight: false,
     isEditingTarget: false,
     langPopoverMode: null, // 'source' | 'target' | null
     historyStarredOnly: false,
@@ -283,6 +290,7 @@
     btnCloseLangPopover: document.getElementById('btnCloseLangPopover'),
     langGrid: document.getElementById('langGrid'),
 
+    sourceHighlightBackdrop: document.getElementById('sourceHighlightBackdrop'),
     sourceInput: document.getElementById('sourceInput'),
     btnClearSource: document.getElementById('btnClearSource'),
     btnPasteTranslate: document.getElementById('btnPasteTranslate'),
@@ -403,6 +411,7 @@
     state.config.layoutMode = next;
     applyLayout(next);
     await bridge.saveConfig({ layoutMode: next });
+    syncSourceBackdropMetrics();
     showToast(
       next === 'vertical'
         ? '已切换为上下布局（下次打开自动保持）'
@@ -420,10 +429,12 @@
       cls = 'size-long';
     }
 
-    for (const node of [el.sourceInput, el.targetDisplay, el.targetEditArea]) {
+    for (const node of [el.sourceHighlightBackdrop, el.sourceInput, el.targetDisplay, el.targetEditArea]) {
+      if (!node) continue;
       node.classList.remove('size-word', 'size-medium', 'size-long');
       node.classList.add(cls);
     }
+    syncSourceBackdropMetrics();
   }
 
   function formatCharStats(text) {
@@ -1094,6 +1105,592 @@
     });
   }
 
+  /* ========================================================================
+     6B. Synchronized Scrolling & Bidirectional Paragraph / Word Highlighting
+     ======================================================================== */
+  function syncSourceBackdropMetrics() {
+    if (!el.sourceHighlightBackdrop || !el.sourceInput) return;
+    const cw = el.sourceInput.clientWidth;
+    if (cw > 0) {
+      el.sourceHighlightBackdrop.style.width = `${cw}px`;
+    }
+    el.sourceHighlightBackdrop.scrollTop = el.sourceInput.scrollTop;
+  }
+
+  function renderSourceBackdrop(highlight = null) {
+    state.sourceHighlight = highlight;
+    const bd = el.sourceHighlightBackdrop;
+    if (!bd) return;
+    bd.innerHTML = '';
+
+    const raw = el.sourceInput.value || '';
+    if (!raw || !highlight) {
+      syncSourceBackdropMetrics();
+      return;
+    }
+
+    const sStart = Math.max(0, Math.min(raw.length, highlight.sentStart ?? 0));
+    const sEnd = Math.max(sStart, Math.min(raw.length, highlight.sentEnd ?? sStart));
+    const wStart =
+      typeof highlight.wordStart === 'number'
+        ? Math.max(0, Math.min(raw.length, highlight.wordStart))
+        : -1;
+    const wEnd =
+      typeof highlight.wordEnd === 'number'
+        ? Math.max(wStart, Math.min(raw.length, highlight.wordEnd))
+        : -1;
+
+    const appendText = (parent, str) => {
+      if (str) parent.appendChild(document.createTextNode(str));
+    };
+
+    const appendMark = (parent, cls, str) => {
+      if (!str) return null;
+      const m = document.createElement('mark');
+      m.className = cls;
+      m.textContent = str;
+      parent.appendChild(m);
+      return m;
+    };
+
+    if (sEnd > sStart) {
+      appendText(bd, raw.slice(0, sStart));
+      const sentMark = document.createElement('mark');
+      sentMark.className = 'sync-hl-sent';
+
+      if (wEnd > wStart && wStart >= sStart && wEnd <= sEnd) {
+        appendText(sentMark, raw.slice(sStart, wStart));
+        appendMark(sentMark, 'sync-hl-word', raw.slice(wStart, wEnd));
+        appendText(sentMark, raw.slice(wEnd, sEnd));
+      } else {
+        sentMark.textContent = raw.slice(sStart, sEnd);
+      }
+
+      bd.appendChild(sentMark);
+      appendText(bd, raw.slice(sEnd));
+    } else if (wEnd > wStart) {
+      appendText(bd, raw.slice(0, wStart));
+      appendMark(bd, 'sync-hl-word', raw.slice(wStart, wEnd));
+      appendText(bd, raw.slice(wEnd));
+    } else {
+      appendText(bd, raw);
+    }
+
+    if (raw.endsWith('\n')) {
+      bd.appendChild(document.createTextNode('\n'));
+    }
+    syncSourceBackdropMetrics();
+  }
+
+  function clearTargetSyncHighlights() {
+    el.targetParagraphs
+      .querySelectorAll('.translated-para.sync-para-active')
+      .forEach((n) => n.classList.remove('sync-para-active'));
+    el.targetParagraphs
+      .querySelectorAll('.word-token.sync-hl-sent, .word-token.sync-hl-word')
+      .forEach((n) => n.classList.remove('sync-hl-sent', 'sync-hl-word'));
+  }
+
+  function clearAllSyncHighlights() {
+    state.alignSeq++;
+    clearTimeout(state.alignDebounceTimer);
+    state.isHoverHighlight = false;
+    clearTargetSyncHighlights();
+    renderSourceBackdrop(null);
+  }
+
+  function getActiveTargetScrollEl() {
+    return state.isEditingTarget ? el.targetEditArea : el.targetDisplay;
+  }
+
+  function lockScrollOwner(owner, durationMs = 120) {
+    state.scrollSyncOwner = owner;
+    clearTimeout(state.scrollSyncTimer);
+    state.scrollSyncTimer = setTimeout(() => {
+      if (state.scrollSyncOwner === owner) {
+        state.scrollSyncOwner = null;
+      }
+    }, durationMs);
+  }
+
+  function syncScrollBetween(leaderEl, followerEl, owner) {
+    if (!leaderEl || !followerEl) return;
+    if (state.scrollSyncOwner && state.scrollSyncOwner !== owner) return;
+
+    const leaderMax = leaderEl.scrollHeight - leaderEl.clientHeight;
+    const followerMax = followerEl.scrollHeight - followerEl.clientHeight;
+    if (leaderMax <= 0 || followerMax <= 0) return;
+
+    lockScrollOwner(owner, 120);
+    const ratio = leaderEl.scrollTop / leaderMax;
+    const nextTop = Math.round(ratio * followerMax);
+    if (Math.abs(followerEl.scrollTop - nextTop) >= 1) {
+      followerEl.scrollTop = nextTop;
+    }
+  }
+
+  function scrollTargetElementIntoView(node) {
+    if (!node || !el.targetDisplay || state.isEditingTarget) return;
+    const container = el.targetDisplay;
+    const nodeTop = node.offsetTop;
+    const nodeBottom = nodeTop + node.offsetHeight;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+
+    if (nodeTop < viewTop + 12 || nodeBottom > viewBottom - 12) {
+      lockScrollOwner('target', 180);
+      container.scrollTop = Math.max(0, nodeTop - container.clientHeight * 0.25);
+    }
+  }
+
+  function scrollSourceHighlightIntoView() {
+    if (!el.sourceHighlightBackdrop || !el.sourceInput) return;
+    const markEl = el.sourceHighlightBackdrop.querySelector('mark.sync-hl-word, mark.sync-hl-sent');
+    if (!markEl) return;
+
+    const container = el.sourceInput;
+    const markTop = markEl.offsetTop;
+    const markBottom = markTop + markEl.offsetHeight;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+
+    if (markTop < viewTop + 12 || markBottom > viewBottom - 12) {
+      lockScrollOwner('source', 180);
+      container.scrollTop = Math.max(0, markTop - container.clientHeight * 0.25);
+      syncSourceBackdropMetrics();
+    }
+  }
+
+  function getSourceParagraphRanges(rawText) {
+    const lines = String(rawText || '').split('\n');
+    const paras = [];
+    let offset = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const len = lines[i].length;
+      paras.push({
+        index: i,
+        start: offset,
+        end: offset + len,
+        text: lines[i]
+      });
+      offset += len + 1;
+    }
+    return paras;
+  }
+
+  function splitParagraphIntoSentenceRanges(paraText) {
+    const text = String(paraText || '');
+    if (!text.trim()) return [];
+    const ranges = [];
+    const boundaryRe = /[.!?。！？；;]+[\s]*/g;
+    let last = 0;
+    let m;
+    while ((m = boundaryRe.exec(text)) !== null) {
+      const end = m.index + m[0].length;
+      const chunk = text.slice(last, end);
+      const lead = chunk.length - chunk.trimStart().length;
+      const trail = chunk.length - chunk.trimEnd().length;
+      if (last + lead < end - trail) {
+        ranges.push({
+          start: last + lead,
+          end: end - trail,
+          text: text.slice(last + lead, end - trail)
+        });
+      }
+      last = end;
+    }
+    if (last < text.length) {
+      const chunk = text.slice(last);
+      const lead = chunk.length - chunk.trimStart().length;
+      const trail = chunk.length - chunk.trimEnd().length;
+      if (last + lead < text.length - trail) {
+        ranges.push({
+          start: last + lead,
+          end: text.length - trail,
+          text: text.slice(last + lead, text.length - trail)
+        });
+      }
+    }
+    return ranges;
+  }
+
+  function mapSentenceIndex(idx, fromTotal, toTotal) {
+    if (toTotal <= 1 || fromTotal <= 1) return 0;
+    if (fromTotal === toTotal) return Math.min(toTotal - 1, Math.max(0, idx));
+    return Math.min(toTotal - 1, Math.max(0, Math.round((idx / (fromTotal - 1)) * (toTotal - 1))));
+  }
+
+  function getTargetSentenceRanges(tokens) {
+    const isSentEnd = (tok) => !tok.isWord && /[.!?。！？；;]/.test(tok.text);
+    const ranges = [];
+    let startIdx = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      if (isSentEnd(tokens[i])) {
+        while (startIdx < i && !tokens[startIdx].isWord && !tokens[startIdx].text.trim()) {
+          startIdx++;
+        }
+        if (startIdx <= i) {
+          ranges.push({ startIdx, endIdx: i });
+        }
+        startIdx = i + 1;
+      }
+    }
+    if (startIdx < tokens.length) {
+      while (startIdx < tokens.length && !tokens[startIdx].isWord && !tokens[startIdx].text.trim()) {
+        startIdx++;
+      }
+      if (startIdx < tokens.length) {
+        ranges.push({ startIdx, endIdx: tokens.length - 1 });
+      }
+    }
+    return ranges;
+  }
+
+  function extractWordAtSourceOffset(paraText, relOffset, srcLang) {
+    if (!paraText || relOffset < 0 || relOffset > paraText.length) return null;
+
+    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+      try {
+        const segmenter = new Intl.Segmenter(toBcp47(srcLang || 'EN'), { granularity: 'word' });
+        const segs = Array.from(segmenter.segment(paraText));
+        for (const seg of segs) {
+          if (!seg.isWordLike) continue;
+          const start = seg.index;
+          const end = start + seg.segment.length;
+          if (relOffset >= start && relOffset <= end) {
+            return { text: seg.segment, start, end };
+          }
+        }
+      } catch (_) {}
+    }
+
+    const tokenRe = /[A-Za-z0-9'-]+|[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g;
+    let m;
+    while ((m = tokenRe.exec(paraText)) !== null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (relOffset >= start && relOffset <= end) {
+        return { text: m[0], start, end };
+      }
+    }
+    return null;
+  }
+
+  function getSourceStructureAtOffset(rawSource, selStart, selEnd, srcLang) {
+    const paras = getSourceParagraphRanges(rawSource);
+    const para = paras.find((p) => selStart >= p.start && selStart <= p.end) || paras[paras.length - 1];
+    if (!para || !para.text.trim()) return null;
+
+    const relStart = Math.max(0, Math.min(para.text.length, selStart - para.start));
+    const sentRanges = splitParagraphIntoSentenceRanges(para.text);
+    let sentIdx = sentRanges.findIndex((r) => relStart >= r.start && relStart <= r.end);
+    if (sentIdx < 0 && sentRanges.length > 0) {
+      sentIdx = sentRanges.findIndex((r) => relStart < r.start);
+      if (sentIdx < 0) sentIdx = sentRanges.length - 1;
+    }
+
+    const activeSent = sentRanges[sentIdx] || { start: 0, end: para.text.length };
+    let wordStart = -1;
+    let wordEnd = -1;
+    let wordText = '';
+
+    if (selEnd > selStart && selEnd - selStart <= 40) {
+      const rawSel = rawSource.slice(selStart, selEnd);
+      const lead = rawSel.length - rawSel.trimStart().length;
+      const trail = rawSel.length - rawSel.trimEnd().length;
+      const trimmed = rawSel.trim();
+      if (trimmed && !trimmed.includes('\n')) {
+        wordText = trimmed;
+        wordStart = selStart + lead;
+        wordEnd = selEnd - trail;
+      }
+    } else {
+      const foundWord = extractWordAtSourceOffset(para.text, relStart, srcLang);
+      if (foundWord) {
+        wordText = foundWord.text;
+        wordStart = para.start + foundWord.start;
+        wordEnd = para.start + foundWord.end;
+      }
+    }
+
+    return {
+      pIdx: para.index,
+      paraStart: para.start,
+      paraEnd: para.end,
+      sentIdx: Math.max(0, sentIdx),
+      totalSentences: Math.max(1, sentRanges.length),
+      sentStart: para.start + activeSent.start,
+      sentEnd: para.start + activeSent.end,
+      wordText,
+      wordStart,
+      wordEnd
+    };
+  }
+
+  function findMatchingTokenIndices(tokens, candidates, prefStart, prefEnd) {
+    if (!Array.isArray(tokens) || !Array.isArray(candidates) || candidates.length === 0) return [];
+
+    const searchRange = (rStart, rEnd) => {
+      const start = Math.max(0, rStart);
+      const end = Math.min(tokens.length - 1, rEnd);
+
+      // Pass 1: exact token or multi-word sequence match
+      for (const cand of candidates) {
+        const clean = String(cand || '').trim();
+        if (!clean) continue;
+        const lowerCand = clean.toLowerCase();
+        const words = clean.split(/\s+/).filter(Boolean);
+
+        for (let i = start; i <= end; i++) {
+          if (!tokens[i].isWord) continue;
+          if (tokens[i].text.toLowerCase() === lowerCand) {
+            return [i];
+          }
+          if (words.length > 1 && tokens[i].text.toLowerCase() === words[0].toLowerCase()) {
+            const matched = [i];
+            let wi = 1;
+            for (let j = i + 1; j <= end && wi < words.length; j++) {
+              if (!tokens[j].isWord) continue;
+              if (tokens[j].text.toLowerCase() === words[wi].toLowerCase()) {
+                matched.push(j);
+                wi++;
+              } else {
+                break;
+              }
+            }
+            if (wi === words.length) return matched;
+          }
+        }
+      }
+
+      // Pass 2: CJK substring or Latin 4+ char prefix stem match
+      for (const cand of candidates) {
+        const clean = String(cand || '').trim();
+        if (!clean) continue;
+        const lowerCand = clean.toLowerCase();
+        const isLatin = /^[A-Za-z0-9'-]+$/.test(clean);
+
+        for (let i = start; i <= end; i++) {
+          if (!tokens[i].isWord) continue;
+          const tokLower = tokens[i].text.toLowerCase();
+          if (isLatin && /^[A-Za-z0-9'-]+$/.test(tokLower)) {
+            if (tokLower.length >= 4 && lowerCand.length >= 4) {
+              const pLen = Math.min(tokLower.length, lowerCand.length);
+              let common = 0;
+              while (common < pLen && tokLower[common] === lowerCand[common]) common++;
+              if (common >= 4 && common >= Math.floor(pLen * 0.7)) {
+                return [i];
+              }
+            }
+          } else if (!isLatin) {
+            if (
+              (lowerCand.length >= 2 && (tokLower.includes(lowerCand) || lowerCand.includes(tokLower))) ||
+              (lowerCand.length === 1 && tokLower.includes(lowerCand))
+            ) {
+              return [i];
+            }
+          }
+        }
+      }
+      return [];
+    };
+
+    if (typeof prefStart === 'number' && typeof prefEnd === 'number' && prefEnd >= prefStart) {
+      const inSent = searchRange(prefStart, prefEnd);
+      if (inSent.length > 0) return inSent;
+    }
+    return searchRange(0, tokens.length - 1);
+  }
+
+  function escapeRegExp(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function findWordRangeInSourceSlice(rawSource, sliceStart, sliceEnd, candidates) {
+    const slice = rawSource.slice(sliceStart, sliceEnd);
+    if (!slice || !Array.isArray(candidates)) return null;
+    const lowerSlice = slice.toLowerCase();
+
+    for (const cand of candidates) {
+      const clean = String(cand || '').trim();
+      if (!clean) continue;
+      if (/^[A-Za-z'-]+$/.test(clean)) {
+        const re = new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i');
+        const m = re.exec(slice);
+        if (m) {
+          return { start: sliceStart + m.index, end: sliceStart + m.index + m[0].length };
+        }
+      } else {
+        const idx = lowerSlice.indexOf(clean.toLowerCase());
+        if (idx >= 0) {
+          return { start: sliceStart + idx, end: sliceStart + idx + clean.length };
+        }
+      }
+    }
+
+    // Stem fallback for Latin tokens in slice
+    const latinMatches = Array.from(slice.matchAll(/[A-Za-z]+(?:[-'][A-Za-z]+)*/g));
+    for (const cand of candidates) {
+      const words = String(cand || '').trim().split(/\s+/).filter((w) => /^[A-Za-z]{4,}$/.test(w));
+      for (const cw of words) {
+        const cwLow = cw.toLowerCase();
+        for (const lm of latinMatches) {
+          const tok = lm[0];
+          const tokLow = tok.toLowerCase();
+          if (tokLow.length < 4) continue;
+          const minLen = Math.min(cwLow.length, tokLow.length);
+          let c = 0;
+          while (c < minLen && cwLow[c] === tokLow[c]) c++;
+          if (c >= 4 && c >= Math.floor(minLen * 0.68)) {
+            return { start: sliceStart + lm.index, end: sliceStart + lm.index + tok.length };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function applyTargetHighlights(pIdx, sentRange, wordTokenIndices = [], shouldScroll = false) {
+    clearTargetSyncHighlights();
+    const pEl = el.targetParagraphs.querySelector(`.translated-para[data-p="${pIdx}"]`);
+    if (!pEl) return;
+
+    pEl.classList.add('sync-para-active');
+    if (sentRange && sentRange.endIdx >= sentRange.startIdx) {
+      for (let i = sentRange.startIdx; i <= sentRange.endIdx; i++) {
+        const tokEl = pEl.querySelector(`.word-token[data-t="${i}"]`);
+        if (tokEl) tokEl.classList.add('sync-hl-sent');
+      }
+    }
+    for (const tIdx of wordTokenIndices) {
+      const tokEl = pEl.querySelector(`.word-token[data-t="${tIdx}"]`);
+      if (tokEl) tokEl.classList.add('sync-hl-word');
+    }
+
+    if (shouldScroll) {
+      const focusNode =
+        (wordTokenIndices.length > 0 && pEl.querySelector(`.word-token[data-t="${wordTokenIndices[0]}"]`)) ||
+        pEl;
+      scrollTargetElementIntoView(focusNode);
+    }
+  }
+
+  function highlightSourceByTargetLocation(pIdx, sentIdx, totalTargetSents, wordCandidates = [], shouldScroll = false) {
+    const raw = el.sourceInput.value || '';
+    if (!raw.trim()) return null;
+
+    const paras = getSourceParagraphRanges(raw);
+    const para = paras[pIdx] || paras.find((p) => p.text.trim()) || null;
+    if (!para || !para.text.trim()) return null;
+
+    const sentRanges = splitParagraphIntoSentenceRanges(para.text);
+    const mappedIdx = mapSentenceIndex(sentIdx, totalTargetSents, Math.max(1, sentRanges.length));
+    const activeSent = sentRanges[mappedIdx] || { start: 0, end: para.text.length };
+
+    const sentStart = para.start + activeSent.start;
+    const sentEnd = para.start + activeSent.end;
+
+    let wordRange = findWordRangeInSourceSlice(raw, sentStart, sentEnd, wordCandidates);
+    if (!wordRange && wordCandidates.length > 0) {
+      wordRange = findWordRangeInSourceSlice(raw, para.start, para.end, wordCandidates);
+    }
+
+    const hl = {
+      sentStart,
+      sentEnd,
+      wordStart: wordRange ? wordRange.start : undefined,
+      wordEnd: wordRange ? wordRange.end : undefined
+    };
+    renderSourceBackdrop(hl);
+    if (shouldScroll) {
+      scrollSourceHighlightIntoView();
+    }
+    return hl;
+  }
+
+  function handleSourceSelectionSync() {
+    if (state.isEditingTarget) return;
+    const raw = el.sourceInput.value || '';
+    if (!raw.trim() || !state.translatedText.trim() || state.targetModel.length === 0) {
+      clearAllSyncHighlights();
+      return;
+    }
+
+    const srcLang = state.detectedSourceLang || state.effectiveSourceLang || state.config.sourceLang || 'AUTO';
+    const selStart = el.sourceInput.selectionStart ?? 0;
+    const selEnd = el.sourceInput.selectionEnd ?? selStart;
+    const info = getSourceStructureAtOffset(raw, selStart, selEnd, srcLang);
+    if (!info) {
+      clearAllSyncHighlights();
+      return;
+    }
+
+    state.isHoverHighlight = false;
+    renderSourceBackdrop({
+      sentStart: info.sentStart,
+      sentEnd: info.sentEnd,
+      wordStart: info.wordStart >= 0 ? info.wordStart : undefined,
+      wordEnd: info.wordEnd >= 0 ? info.wordEnd : undefined
+    });
+
+    const targetPara = state.targetModel[info.pIdx];
+    if (!targetPara || targetPara.isSpacer || targetPara.tokens.length === 0) {
+      clearTargetSyncHighlights();
+      return;
+    }
+
+    const tgtSents = getTargetSentenceRanges(targetPara.tokens);
+    const mappedTgtSentIdx = mapSentenceIndex(info.sentIdx, info.totalSentences, Math.max(1, tgtSents.length));
+    const activeTgtSent = tgtSents[mappedTgtSentIdx] || {
+      startIdx: 0,
+      endIdx: targetPara.tokens.length - 1
+    };
+
+    const directMatches = info.wordText
+      ? findMatchingTokenIndices(
+          targetPara.tokens,
+          [info.wordText],
+          activeTgtSent.startIdx,
+          activeTgtSent.endIdx
+        )
+      : [];
+
+    applyTargetHighlights(info.pIdx, activeTgtSent, directMatches, true);
+
+    state.alignSeq++;
+    clearTimeout(state.alignDebounceTimer);
+    if (directMatches.length > 0 || !info.wordText || info.wordText.length > 40) {
+      return;
+    }
+
+    const seq = state.alignSeq;
+    const targetLang = state.effectiveTargetLang || state.config.targetLang;
+    state.alignDebounceTimer = setTimeout(async () => {
+      if (seq !== state.alignSeq || typeof bridge.alignWord !== 'function') return;
+      try {
+        const res = await bridge.alignWord({
+          word: info.wordText,
+          sourceLang: srcLang,
+          targetLang
+        });
+        if (seq !== state.alignSeq) return;
+        const cands = res && res.ok && res.data && Array.isArray(res.data.candidates)
+          ? res.data.candidates
+          : [];
+        if (cands.length === 0) return;
+        const matched = findMatchingTokenIndices(
+          targetPara.tokens,
+          cands,
+          activeTgtSent.startIdx,
+          activeTgtSent.endIdx
+        );
+        if (matched.length > 0) {
+          applyTargetHighlights(info.pIdx, activeTgtSent, matched, false);
+        }
+      } catch (_) {}
+    }, 150);
+  }
+
   async function openWordAlternatives(tokenEl) {
     const pIdx = Number(tokenEl.dataset.p);
     const tIdx = Number(tokenEl.dataset.t);
@@ -1113,11 +1710,23 @@
 
     closeWordAltPopover();
     state.activeTokenRef = { pIdx, tIdx };
+    state.isHoverHighlight = false;
     tokenEl.classList.add('selected');
 
     const { prevWord, nextWord } = getNeighborWords(para.tokens, tIdx);
     const sentInfo = findSentenceRangeInTokens(para.tokens, tIdx);
     const alignedSrc = alignSourceContext(el.sourceInput.value, pIdx, sentInfo);
+
+    // Immediately highlight target paragraph/sentence and matching source paragraph/sentence
+    applyTargetHighlights(pIdx, sentInfo, [tIdx], false);
+    const directSourceCandidates = [tok.text];
+    highlightSourceByTargetLocation(
+      pIdx,
+      sentInfo.sentIndex,
+      sentInfo.totalSentences,
+      directSourceCandidates,
+      true
+    );
 
     el.wordAltTitle.textContent = tok.text;
     el.wordAltSourceHint.hidden = true;
@@ -1161,6 +1770,13 @@
     if (payload && payload.alignedSource) {
       el.wordAltSourceHint.textContent = `← ${payload.alignedSource}`;
       el.wordAltSourceHint.hidden = false;
+      highlightSourceByTargetLocation(
+        pIdx,
+        sentInfo.sentIndex,
+        sentInfo.totalSentences,
+        [payload.alignedSource, tok.text],
+        false
+      );
     }
 
     if (wordAlts.length === 0) {
@@ -1230,6 +1846,7 @@
 
   function setTargetEditMode(editing) {
     closeWordAltPopover();
+    clearAllSyncHighlights();
     state.isEditingTarget = Boolean(editing);
     el.btnToggleEditTarget.classList.toggle('active', state.isEditingTarget);
     if (state.isEditingTarget) {
@@ -1248,6 +1865,7 @@
   async function performTranslation() {
     clearTimeout(state.debounceTimer);
     closeWordAltPopover();
+    clearAllSyncHighlights();
     const rawText = el.sourceInput.value;
 
     if (!rawText.trim()) {
@@ -1356,6 +1974,7 @@
     updateAdaptiveFontSize(val);
 
     clearTimeout(state.debounceTimer);
+    clearAllSyncHighlights();
     if (!hasText) {
       performTranslation();
       return;
@@ -1712,8 +2331,22 @@
      10. Event Listeners & Initialization
      ======================================================================== */
   function bindEvents() {
-    // Source Editor Input & Paste
+    // Source Editor Input, Paste, Scroll Sync & Selection Highlighting
     el.sourceInput.addEventListener('input', () => onSourceTextChanged(true));
+    el.sourceInput.addEventListener('scroll', () => {
+      syncSourceBackdropMetrics();
+      if (!el.wordAltPopover.hidden) closeWordAltPopover();
+      syncScrollBetween(el.sourceInput, getActiveTargetScrollEl(), 'source');
+    });
+    el.sourceInput.addEventListener('mouseup', () => {
+      setTimeout(() => handleSourceSelectionSync(), 0);
+    });
+    el.sourceInput.addEventListener('keyup', (e) => {
+      const navKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
+      if (navKeys.includes(e.key)) {
+        handleSourceSelectionSync();
+      }
+    });
     el.sourceInput.addEventListener('paste', (e) => {
       if (!state.config.cleanPdfNewlinesOnPaste) return;
       const pasted = (e.clipboardData || window.clipboardData).getData('text');
@@ -1776,19 +2409,59 @@
       setTargetEditMode(!state.isEditingTarget);
     });
 
-    // Click any translated word to inspect & switch alternative expressions
+    // Click any translated word (for alternatives + source highlight) or paragraph (for paragraph highlight)
     el.targetParagraphs.addEventListener('click', (e) => {
       const sel = window.getSelection();
       if (sel && sel.toString().trim()) return;
       const tokenEl = e.target.closest('.word-token');
-      if (!tokenEl) return;
-      e.stopPropagation();
-      openWordAlternatives(tokenEl);
+      if (tokenEl) {
+        e.stopPropagation();
+        openWordAlternatives(tokenEl);
+        return;
+      }
+      const paraEl = e.target.closest('.translated-para');
+      if (paraEl) {
+        const pIdx = Number(paraEl.dataset.p);
+        const para = state.targetModel[pIdx];
+        if (!para || para.isSpacer) return;
+        closeWordAltPopover();
+        state.isHoverHighlight = false;
+        applyTargetHighlights(pIdx, null, [], false);
+        highlightSourceByTargetLocation(pIdx, 0, 1, [], true);
+      }
+    });
+
+    // Subtle hover preview from target paragraph -> source paragraph (when no pinned highlight is active)
+    el.targetParagraphs.addEventListener('mouseover', (e) => {
+      if (!el.wordAltPopover.hidden) return;
+      if (state.sourceHighlight && !state.isHoverHighlight) return;
+      const paraEl = e.target.closest('.translated-para');
+      if (!paraEl) return;
+      const pIdx = Number(paraEl.dataset.p);
+      const raw = el.sourceInput.value || '';
+      const paras = getSourceParagraphRanges(raw);
+      const srcPara = paras[pIdx];
+      if (!srcPara || !srcPara.text.trim()) return;
+      state.isHoverHighlight = true;
+      renderSourceBackdrop({ sentStart: srcPara.start, sentEnd: srcPara.end });
+    });
+
+    el.targetParagraphs.addEventListener('mouseleave', () => {
+      if (state.isHoverHighlight) {
+        state.isHoverHighlight = false;
+        renderSourceBackdrop(null);
+      }
     });
 
     el.btnCloseWordAlt.addEventListener('click', () => closeWordAltPopover());
     el.targetDisplay.addEventListener('scroll', () => {
       if (!el.wordAltPopover.hidden) closeWordAltPopover();
+      syncScrollBetween(el.targetDisplay, el.sourceInput, 'target');
+      syncSourceBackdropMetrics();
+    });
+    el.targetEditArea.addEventListener('scroll', () => {
+      syncScrollBetween(el.targetEditArea, el.sourceInput, 'target');
+      syncSourceBackdropMetrics();
     });
 
     el.customWordAltForm.addEventListener('submit', (e) => {
@@ -1838,6 +2511,14 @@
         !e.target.closest('.word-token')
       ) {
         closeWordAltPopover();
+      }
+      if (
+        !el.sourceInput.contains(e.target) &&
+        !el.targetParagraphs.contains(e.target) &&
+        !el.wordAltPopover.contains(e.target) &&
+        state.sourceHighlight
+      ) {
+        clearAllSyncHighlights();
       }
     });
 
@@ -1993,6 +2674,8 @@
           el.historyDrawerBackdrop.hidden = true;
         } else if (!el.langPopover.hidden) {
           closeLangPopover();
+        } else if (state.sourceHighlight) {
+          clearAllSyncHighlights();
         } else if (document.activeElement === el.sourceInput && el.sourceInput.value) {
           el.btnClearSource.click();
         }
@@ -2044,6 +2727,7 @@
     });
 
     window.addEventListener('resize', () => {
+      syncSourceBackdropMetrics();
       if (!el.wordAltPopover.hidden && state.activeTokenRef) {
         const activeEl = el.targetParagraphs.querySelector(
           `.word-token[data-p="${state.activeTokenRef.pIdx}"][data-t="${state.activeTokenRef.tIdx}"]`

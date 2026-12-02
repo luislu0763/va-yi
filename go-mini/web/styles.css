@@ -749,9 +749,65 @@ textarea {
   padding: 18px 42px 14px 20px;
   font-size: 18px;
   line-height: 1.6;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  tab-size: 4;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
   overflow-y: auto;
   user-select: text;
+  position: relative;
+  z-index: 2;
+}
+
+/* Pixel-aligned transparent backdrop behind #sourceInput for bidirectional highlights */
+.source-highlight-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  padding: 18px 42px 14px 20px;
+  font-size: 18px;
+  line-height: 1.6;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  tab-size: 4;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  color: transparent;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+}
+
+.source-highlight-backdrop mark {
+  color: transparent;
+  border-radius: 4px;
+  padding: 0;
+  background: transparent;
+}
+
+.source-highlight-backdrop mark.sync-hl-sent {
+  background: rgba(30, 144, 255, 0.12);
+}
+
+.source-highlight-backdrop mark.sync-hl-word {
+  background: rgba(30, 144, 255, 0.28);
+  box-shadow: inset 0 -2px 0 var(--brand-primary);
+}
+
+[data-theme="dark"] .source-highlight-backdrop mark.sync-hl-sent {
+  background: rgba(51, 153, 255, 0.18);
+}
+
+[data-theme="dark"] .source-highlight-backdrop mark.sync-hl-word {
+  background: rgba(51, 153, 255, 0.36);
 }
 
 .editor-textarea::placeholder {
@@ -781,6 +837,7 @@ textarea {
   position: absolute;
   top: 12px;
   right: 12px;
+  z-index: 3;
   width: 28px;
   height: 28px;
   border: none;
@@ -843,6 +900,30 @@ textarea {
 
 .translated-para:hover {
   background: var(--surface-subtle);
+}
+
+.translated-para.sync-para-active {
+  background: var(--brand-primary-soft);
+  box-shadow: inset 2.5px 0 0 var(--brand-primary);
+}
+
+.word-token.sync-hl-sent {
+  background: rgba(30, 144, 255, 0.11);
+}
+
+.word-token.sync-hl-word {
+  background: rgba(30, 144, 255, 0.26);
+  color: var(--brand-primary);
+  box-shadow: inset 0 -2px 0 var(--brand-primary);
+}
+
+[data-theme="dark"] .word-token.sync-hl-sent {
+  background: rgba(51, 153, 255, 0.16);
+}
+
+[data-theme="dark"] .word-token.sync-hl-word {
+  background: rgba(51, 153, 255, 0.34);
+  color: #7cc0ff;
 }
 
 .translated-spacer {
@@ -1838,7 +1919,8 @@ textarea {
     padding: 0 10px;
   }
 
-  .editor-textarea {
+  .editor-textarea,
+  .source-highlight-backdrop {
     padding: 14px 36px 12px 14px;
   }
 

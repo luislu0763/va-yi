@@ -13,7 +13,7 @@ const {
 
 const { ConfigStore } = require('../shared/config-store');
 const { translateText, getUsage, getLanguages } = require('../shared/deepl-api');
-const { getWordAlternatives } = require('../shared/alternatives-api');
+const { getWordAlternatives, alignWord } = require('../shared/alternatives-api');
 const { WinCtrlCCHelper } = require('./win-hotkey-helper');
 
 let mainWindow = null;
@@ -350,6 +350,18 @@ function registerIpcHandlers() {
       return {
         ok: false,
         error: err.message || '获取备选表达失败'
+      };
+    }
+  });
+
+  ipcMain.handle('deepl:alignWord', async (_event, payload = {}) => {
+    try {
+      const data = await alignWord(payload);
+      return { ok: true, data };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err.message || '词对齐查询失败'
       };
     }
   });

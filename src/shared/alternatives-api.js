@@ -450,6 +450,70 @@ async function getWordAlternatives({
   return result;
 }
 
+const MAX_ALIGN_CACHE = 300;
+const alignCache = new Map();
+
+async function alignWord({ word, sourceLang = 'AUTO', targetLang = 'ZH-HANS' } = {}) {
+  const cleanWord = String(word || '').trim();
+  if (!cleanWord) {
+    return { word: '', candidates: [] };
+  }
+
+  const sl = toGtxLang(sourceLang);
+  const tl = toGtxLang(targetLang);
+  const cacheKey = `${sl}|${tl}|${cleanWord.toLowerCase()}`;
+
+  if (alignCache.has(cacheKey)) {
+    const cached = alignCache.get(cacheKey);
+    alignCache.delete(cacheKey);
+    alignCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  const data = await gtxQuery(sl, tl, cleanWord, ['t', 'bd', 'at']);
+  const seen = new Set();
+  const candidates = [];
+
+  const pushCandidate = (val) => {
+    const clean = String(val || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(clean);
+  };
+
+  if (data) {
+    pushCandidate(extractGtxPrimaryText(data));
+    for (const a of extractGtxAtList(data)) {
+      pushCandidate(a);
+    }
+    if (Array.isArray(data[1])) {
+      for (const group of data[1]) {
+        if (Array.isArray(group) && Array.isArray(group[1])) {
+          for (const w of group[1]) {
+            pushCandidate(w);
+          }
+        }
+      }
+    }
+  }
+
+  const result = {
+    word: cleanWord,
+    candidates: candidates.slice(0, 24)
+  };
+
+  if (alignCache.has(cacheKey)) alignCache.delete(cacheKey);
+  alignCache.set(cacheKey, result);
+  if (alignCache.size > MAX_ALIGN_CACHE) {
+    const oldest = alignCache.keys().next().value;
+    alignCache.delete(oldest);
+  }
+  return result;
+}
+
 module.exports = {
-  getWordAlternatives
+  getWordAlternatives,
+  alignWord
 };

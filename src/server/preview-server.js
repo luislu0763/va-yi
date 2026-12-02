@@ -6,7 +6,7 @@ const { spawn } = require('child_process');
 
 const { ConfigStore } = require('../shared/config-store');
 const { translateText, getUsage, getLanguages } = require('../shared/deepl-api');
-const { getWordAlternatives } = require('../shared/alternatives-api');
+const { getWordAlternatives, alignWord } = require('../shared/alternatives-api');
 const { WinCtrlCCHelper, focusWindowByTitleSubstring } = require('../main/win-hotkey-helper');
 
 const PORT = Number(process.env.PORT || 3456);
@@ -175,6 +175,19 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, {
           ok: false,
           error: err.message || '获取备选表达失败'
+        });
+      }
+    }
+
+    if (pathname === '/api/align-word' && req.method === 'POST') {
+      const payload = await readJsonBody(req);
+      try {
+        const data = await alignWord(payload || {});
+        return sendJson(res, 200, { ok: true, data });
+      } catch (err) {
+        return sendJson(res, 200, {
+          ok: false,
+          error: err.message || '词对齐查询失败'
         });
       }
     }
